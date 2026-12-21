@@ -1,0 +1,44 @@
+name: Web Aplikasi (GitHub Pages)
+
+# Setiap www/ berubah di branch utama, robot ini menerbitkan ulang aplikasi web.
+# Aplikasi di tablet memuat dari link GitHub Pages, jadi update langsung berlaku. Tidak perlu unduh patch.
+on:
+  push:
+    branches: [main, master]
+    paths: ['www/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Isi versi
+        run: |
+          VER="1.2.${GITHUB_RUN_NUMBER}"
+          sed -i "s/__WS_VER__/${VER}/g; s#__WS_REPO__#${GITHUB_REPOSITORY}#g; s/var APP_VERSION = '[^']*'/var APP_VERSION = '${VER}'/" www/index.html
+          grep -c "CUR='${VER}'" www/index.html
+          printf '{"version":"%s"}' "${VER}" > www/version.json
+          cat www/version.json
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: www
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
