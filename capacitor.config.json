@@ -2,17 +2,6 @@
   "appId": "id.wartegstory.pos",
   "appName": "Warteg Story POS",
   "webDir": "www",
-  "server": {
-    "androidScheme": "https"
-  },
-  "plugins": {
-    "CapacitorUpdater": {
-      "autoUpdate": false,
-      "appReadyTimeout": 20000,
-      "resetWhenUpdate": true
-    }
-  },
-  "android": {
-    "webContentsDebuggingEnabled": false
-  }
+  "server": { "androidScheme": "https" },
+  "android": { "webContentsDebuggingEnabled": false }
 }
