@@ -1714,4 +1714,52 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 </script>
 <!-- WARTEG STORY PATCH 1.0.7 END -->
 
+
+<!-- WARTEG STORY PATCH 1.0.9 • MODE WEB GITHUB PAGES: UPDATE OTOMATIS TANPA UNDUH PATCH • ADD-ON ONLY -->
+<style id="ws-pages-style">body.ws-pages #wsAutoRow{display:none!important}</style>
+<script>
+(function(){
+ 'use strict';
+ var CUR='__WS_VER__';                       /* diisi otomatis oleh GitHub Actions */
+ if(!/\.github\.io$/i.test(location.hostname))return;   /* hanya aktif saat dimuat dari GitHub Pages */
+ document.body.classList.add('ws-pages');
+ var dev=/^__/.test(CUR),CACHE='ws-pos-v1',TRY='ws_pages_try';
+ function say(m){if(typeof wsStatus==='function')wsStatus(m);else{var s=document.getElementById('wsLauncherStatus');if(s)s.textContent=m}}
+ function setBtn(t,d){var b=document.querySelector('#wsLauncher .ws-update');if(!b)return;b.disabled=!!d;b.innerHTML='<span aria-hidden="true">↻</span> '+t}
+ async function latest(){
+  var r=await fetch('version.json?t='+Date.now(),{cache:'no-store'});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  var j=await r.json();return String(j.version||'');
+ }
+ async function pull(){
+  var key=new URL('index.html',location.href).href;
+  var res=await fetch(key+'?ws_update='+Date.now(),{cache:'reload'});
+  if(!res.ok)throw new Error('HTTP '+res.status);
+  var c=await caches.open(CACHE);await c.put(new Request(key),res);
+ }
+ async function refresh(manual){
+  if(dev){if(manual)say('Mode pengembangan: versi belum diberi nomor.');return}
+  try{
+   var v=await latest();
+   if(v&&v!==CUR){
+    var tried='';try{tried=sessionStorage.getItem(TRY)||''}catch(e){}
+    if(!manual&&tried===v)return;
+    try{sessionStorage.setItem(TRY,v)}catch(e){}
+    say('Versi baru v'+v+' ditemukan. Memperbarui…');
+    await pull();
+    setTimeout(function(){location.reload()},500);
+    return;
+   }
+   if(manual)say('Sudah versi terbaru (v'+CUR+').');
+  }catch(e){if(manual)say('Tidak dapat memeriksa pembaruan. Periksa koneksi internet.')}
+ }
+ window.wsCheckUpdate=async function(){
+  setBtn('MEMERIKSA UPDATE…',true);
+  try{await refresh(true)}finally{setBtn('CEK UPDATE / PATCH',false)}
+ };
+ if(navigator.onLine!==false)setTimeout(function(){refresh(false)},800);
+})();
+</script>
+<!-- WARTEG STORY PATCH 1.0.9 END -->
+
 </body></html>
