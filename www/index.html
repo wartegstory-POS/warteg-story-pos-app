@@ -1256,12 +1256,15 @@ body.ws-nophoto .product .money{font-size:21px!important}
    var info=pending||await latestRelease(repo),cur=await installedVersion();
    if(!newer(info.version,cur)){say('Sudah versi terbaru (v'+cur+').');showVersion(cur);pending=null;return}
    say('Patch v'+info.version+' ditemukan. Mengunduh…');
-   var bundle=await u.download({url:info.url,version:info.version});
+   var bundle;
+   try{bundle=await u.download({url:info.url,version:info.version})}
+   catch(e1){say('Unduhan gagal, mencoba lagi…');await new Promise(function(r){setTimeout(r,2500)});bundle=await u.download({url:info.url,version:info.version})}
    if(!bundle||!bundle.id)throw new Error('Patch selesai diunduh, tetapi ID bundle tidak diterima. Versi lama tetap digunakan.');
    say('Patch berhasil diunduh. Memasang dan memuat ulang aplikasi…');
    await u.set({id:bundle.id});
   }catch(e){
    var m=e&&e.message?e.message:'Pemeriksaan atau pemasangan patch gagal.';
+   var det=e&&(e.error||e.code||e.errorMessage);if(det&&String(m).indexOf(String(det))<0)m+=' ['+det+']';
    say(/Failed to fetch|NetworkError/i.test(m)?'Tidak dapat terhubung ke GitHub. Periksa koneksi internet, lalu coba lagi.':m);
   }finally{
    setBtn(pending?'PASANG UPDATE v'+pending.version:'CEK UPDATE / PATCH',false);
@@ -1673,5 +1676,42 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 (function(){try{if(typeof paths==='object')paths['git-merge']='M21 18a3 3 0 1 0-6 0 3 3 0 0 0 6 0M9 6a3 3 0 1 0-6 0 3 3 0 0 0 6 0M6 21V9a9 9 0 0 0 9 9'}catch(e){}})();
 </script>
 <!-- WARTEG STORY PATCH 1.0.6 END -->
+
+
+<!-- WARTEG STORY PATCH 1.0.7 • AKSES KASIR IKUT ATURAN ADMIN SECARA LANGSUNG SAAT SINKRON CLOUD • ADD-ON ONLY -->
+<script>
+(function(){
+ 'use strict';
+ function allowedOutlets(a){return (a.role==='Admin'||a.allOutlets)?db.outlets.map(function(o){return o.id}):(a.outletIds||[])}
+ function kick(msg){
+  try{syncActiveOutletData();if(typeof persistCloudState==='function')persistCloudState()}catch(e){}
+  user=null;
+  try{closeModal()}catch(e){}
+  var nav=$('nav');if(nav)nav.innerHTML='';
+  var c=$('content');if(c)c.innerHTML='';
+  $('login').classList.remove('hidden');
+  try{pickRole('Admin')}catch(e){}
+  toast(msg);
+ }
+ /* Cek ulang akun yang sedang login terhadap data akun terbaru dari Cloud */
+ function enforce(){
+  if(!user)return;
+  var a=db.accounts.find(function(x){return x.id===user.id});
+  if(!a||!a.active){kick('Akun Anda dinonaktifkan atau dihapus Admin. Silakan hubungi Admin.');return}
+  if(a.role!==user.baseRole){kick('Peran akun Anda diubah Admin. Silakan login ulang.');return}
+  var allowed=allowedOutlets(a);
+  if(a.role!=='Admin'&&allowed.indexOf(outlet)<0){kick('Akses outlet Anda diubah Admin. Silakan login ulang.');return}
+  user.permissions=Array.isArray(a.permissions)?a.permissions.slice():[];
+  user.outletIds=allowed;
+ }
+ var _am=applyManagement;
+ applyManagement=function(){
+  var r=_am.apply(this,arguments);
+  try{enforce()}catch(e){console.error('Akses kasir',e)}
+  return r;
+ };
+})();
+</script>
+<!-- WARTEG STORY PATCH 1.0.7 END -->
 
 </body></html>
