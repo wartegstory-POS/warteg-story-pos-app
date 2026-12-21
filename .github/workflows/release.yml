@@ -1,0 +1,81 @@
+name: Build APK
+
+# Hanya dipakai saat butuh APK baru (icon, izin, konfigurasi native).
+# Update isi aplikasi TIDAK butuh APK baru, cukup ubah www/index.html.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag rilis (contoh v1.0.5)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Arahkan aplikasi ke GitHub Pages
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          REPO="${GITHUB_REPOSITORY#*/}"
+          URL="https://${OWNER}.github.io/${REPO}/"
+          jq --arg u "$URL" '.server.url=$u | .server.cleartext=false | .server.errorPath="offline.html"' capacitor.config.json > cap.tmp
+          mv cap.tmp capacitor.config.json
+          cat capacitor.config.json
+
+      - name: Install dependency
+        run: npm install --no-audit --no-fund
+
+      - name: Buat project Android
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Pasang icon Warteg Story
+        run: |
+          RES=android/app/src/main/res
+          rm -rf $RES/mipmap-*
+          find $RES -name 'ic_launcher*' -delete
+          cp -r android-res/* $RES/
+
+      - name: Set versi aplikasi
+        run: |
+          VER="${TAG#v}"
+          sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/; s/versionName \"1.0\"/versionName \"${VER}\"/" android/app/build.gradle
+          grep -n "versionCode\|versionName" android/app/build.gradle
+
+      - name: Build APK
+        run: |
+          mkdir -p ~/.android
+          cp ci/debug.keystore ~/.android/debug.keystore
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Kumpulkan hasil
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk warteg-story-pos.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Warteg Story POS ${{ env.TAG }}
+          generate_release_notes: true
+          files: warteg-story-pos.apk
