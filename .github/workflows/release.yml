@@ -48,6 +48,13 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Pasang jembatan cetak Android
+        run: |
+          DIR=android/app/src/main/java/id/wartegstory/pos
+          mkdir -p $DIR
+          cp android-src/PrintBridgePlugin.java android-src/MainActivity.java $DIR/
+          ls -la $DIR
+
       - name: Pasang icon Warteg Story
         run: |
           RES=android/app/src/main/res
