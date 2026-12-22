@@ -1762,4 +1762,101 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 </script>
 <!-- WARTEG STORY PATCH 1.0.9 END -->
 
+
+<!-- WARTEG STORY PATCH 1.0.10 • CETAK: PILIHAN CETAK STRUK, DAPUR WAJIB LANGSUNG, CETAK ULANG DAPUR DI RIWAYAT, JEMBATAN CETAK ANDROID • ADD-ON ONLY -->
+<script>
+(function(){
+ 'use strict';
+ /* ===== 1. Jembatan cetak Android: window.print() tidak berfungsi di WebView, diarahkan ke layanan cetak Android ===== */
+ var _nativePrint=window.print?window.print.bind(window):function(){};
+ var bridge=null;
+ function isNative(){try{var c=window.Capacitor;return !!(c&&(typeof c.isNativePlatform==='function'?c.isNativePlatform():(c.getPlatform&&c.getPlatform()!=='web')))}catch(e){return false}}
+ function plugin(){
+  if(bridge)return bridge;
+  var c=window.Capacitor;if(!c)return null;
+  try{if(c.Plugins&&c.Plugins.PrintBridge){bridge=c.Plugins.PrintBridge;return bridge}}catch(e){}
+  try{if(typeof c.registerPlugin==='function'){bridge=c.registerPlugin('PrintBridge');return bridge}}catch(e){}
+  return null;
+ }
+ function buildDoc(inner){
+  var css=Array.prototype.map.call(document.querySelectorAll('style'),function(s){return s.textContent}).join('\n');
+  var vars=document.documentElement.getAttribute('style')||'';
+  return '<!doctype html><html style="'+vars.replace(/"/g,'&quot;')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><style>@page{size:auto;margin:3mm}html,body{background:#fff!important;color:#000!important;margin:0}#printArea{display:block!important;position:static!important}.noprint{display:none!important}</style></head><body><div id="printArea">'+inner+'</div></body></html>';
+ }
+ window.print=function(){
+  if(isNative()){
+   var p=plugin(),area=document.getElementById('printArea');
+   if(p&&typeof p.printHtml==='function'&&area){
+    p.printHtml({html:buildDoc(area.innerHTML),jobName:'Warteg Story POS'}).catch(function(e){toast('Cetak gagal: '+((e&&e.message)||e)+'. Coba cetak ulang.')});
+    return;
+   }
+   if(typeof toast==='function')toast('Fitur cetak belum tersedia di aplikasi ini. Pasang APK terbaru dari GitHub Release.');
+   return;
+  }
+  return _nativePrint();
+ };
+
+ /* ===== 2. Pilihan "Cetak struk" di setiap pembayaran (default mengikuti Pengaturan) ===== */
+ function addSwitch(){
+  var host=document.getElementById('modalHost');if(!host||document.getElementById('wsPrintReceipt'))return;
+  var html='<div class="card" id="wsPrintRow" style="margin:10px 0">'+sw('Cetak struk setelah bayar','wsPrintReceipt',!!db.settings.printAuto)+'<small class="muted">Pesanan dapur selalu tercetak langsung, tidak terpengaruh pilihan ini.</small></div>';
+  var act=host.querySelector('.actions');
+  if(act)act.insertAdjacentHTML('beforebegin',html);else{var m=host.querySelector('.modal');if(m)m.insertAdjacentHTML('beforeend',html)}
+ }
+ ['openPayment','openTablePayment','combinedTablePaymentDialog'].forEach(function(n){
+  var f=window[n];if(typeof f!=='function')return;
+  window[n]=function(){var r=f.apply(this,arguments);try{addSwitch()}catch(e){console.warn(e)}return r};
+ });
+ function wrapFinish(name){
+  var f=window[name];if(typeof f!=='function')return;
+  window[name]=function(){
+   var chk=document.getElementById('wsPrintReceipt'),want=chk?chk.checked:!!db.settings.printAuto;
+   var first=db.sales[0]&&db.sales[0].id,n0=db.sales.length,old=db.settings.printAuto;
+   db.settings.printAuto=false;           /* cegah cetak ganda dari jalur lama; dicetak di bawah sesuai pilihan */
+   var r;try{r=f.apply(this,arguments)}finally{db.settings.printAuto=old}
+   try{
+    if(want&&db.sales.length>n0&&db.sales[0]&&db.sales[0].id!==first){
+     var id=db.sales[0].id;setTimeout(function(){printSale(id)},1500);
+    }
+   }catch(e){console.error('Cetak struk',e)}
+   return r;
+  };
+ }
+ ['finishPayment','finishTablePayment','finishCombinedTablePayment'].forEach(wrapFinish);
+
+ /* ===== 3. Cetak ulang tiket dapur dari Riwayat Transaksi & detail struk ===== */
+ function kitchenItems(s){
+  var ck=db.categoryKitchen||{};
+  return (s.items||[]).filter(function(i){return ck[String(i.category||'').trim()]===true&&num(i.qty)>0});
+ }
+ window.wsReprintKitchenSale=function(id){
+  var s=db.sales.find(function(x){return x.id===id});if(!s)return;
+  if(!Array.isArray(db.kitchenOrders))db.kitchenOrders=[];
+  var ex=db.kitchenOrders.find(function(t){return t.saleId===id});
+  if(ex){window.reprintKitchenTicket(ex.id);toast('Tiket dapur dicetak ulang.');return}
+  var items=kitchenItems(s).map(function(i){return {id:i.id,name:i.name,category:i.category,qty:num(i.qty),note:i.note||''}});
+  if(!items.length){toast('Tidak ada menu kategori dapur pada transaksi ini.');return}
+  var now=new Date().toISOString();
+  var t={id:uid('KD-').toUpperCase(),outletId:outlet,outlet:activeOutlet().name,tableId:null,tableLabel:'Cetak Ulang • '+s.id,saleId:id,cashier:(user&&user.name)||'-',createdAt:now,startedAt:now,finishedAt:now,durationMs:0,status:'Selesai',reprint:true,items:items};
+  db.kitchenOrders.unshift(t);save();
+  window.reprintKitchenTicket(t.id);toast('Tiket dapur dicetak.');
+ };
+ var _st=salesTable;
+ salesTable=function(list){
+  var html=_st.apply(this,arguments);
+  return html.replace(/<button onclick="saleDialog\('([^']+)'\)">Struk<\/button>/g,function(m,id){
+   var s=db.sales.find(function(x){return x.id===id});
+   return m+(s&&s.status==='paid'&&kitchenItems(s).length?'<button onclick="wsReprintKitchenSale(\''+id+'\')">Cetak Dapur</button>':'');
+  });
+ };
+ var _sd=saleDialog;
+ saleDialog=function(id){
+  _sd.apply(this,arguments);
+  var s=db.sales.find(function(x){return x.id===id}),act=document.querySelector('#modalHost .actions');
+  if(s&&act&&s.status==='paid'&&kitchenItems(s).length)act.insertAdjacentHTML('afterbegin','<button type="button" onclick="wsReprintKitchenSale(\''+id+'\')">Cetak Dapur</button>');
+ };
+})();
+</script>
+<!-- WARTEG STORY PATCH 1.0.10 END -->
+
 </body></html>
