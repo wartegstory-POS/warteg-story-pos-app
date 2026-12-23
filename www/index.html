@@ -1859,4 +1859,271 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 </script>
 <!-- WARTEG STORY PATCH 1.0.10 END -->
 
+
+<!-- WARTEG STORY PATCH 1.0.11 • TOMBOL BAYAR + LAYAR "PEMBAYARAN SUKSES" (CEKLIS) SEBELUM STRUK • ADD-ON ONLY -->
+<style id="ws-sukses-style">
+.wsOk{width:96px;height:96px;margin:6px auto 10px;animation:wsPop .45s ease-out}
+.wsOk svg{width:100%;height:100%}
+.wsOk circle{stroke-dasharray:152;stroke-dashoffset:152;animation:wsDraw .6s .05s ease-out forwards}
+.wsOk path{stroke-dasharray:50;stroke-dashoffset:50;animation:wsDraw .4s .55s ease-out forwards}
+@keyframes wsDraw{to{stroke-dashoffset:0}}
+@keyframes wsPop{0%{transform:scale(.6);opacity:0}70%{transform:scale(1.08)}100%{transform:scale(1);opacity:1}}
+</style>
+<script>
+(function(){
+ 'use strict';
+ /* Transaksi baru tercatat (masuk laporan) hanya saat tombol Bayar ditekan & pembayaran valid.
+    Menekan "Bayar Sekarang" hanya membuka pilihan metode; Batal = keranjang tetap utuh. */
+ function okModal(s){
+  var html='<div style="text-align:center;padding:6px 0 0"><div class="wsOk"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24" fill="none" stroke="#2e9e5b" stroke-width="3"/><path d="M14 27l8 8 16-17" fill="none" stroke="#2e9e5b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>'+
+   '<h2 style="margin:0 0 6px;color:#1f7a45">Pembayaran Berhasil</h2>'+
+   '<div style="font-size:26px;font-weight:800">'+rp(s.total)+'</div>'+
+   '<p class="muted" style="margin:6px 0">'+esc(s.payment||s.paymentMethod||'')+(s.provider?' • '+esc(s.provider):'')+'</p>'+
+   '<small class="muted">Tercatat di laporan harian • '+esc(s.id)+'</small></div>'+
+   '<div class="actions"><button type="button" onclick="saleDialog(\''+esc(s.id)+'\')">Lihat Struk</button><button type="button" class="primary" onclick="closeModal()">Selesai</button></div>';
+  modal('Pembayaran Sukses',html);
+ }
+ ['finishPayment','finishTablePayment','finishCombinedTablePayment'].forEach(function(n){
+  var f=window[n];if(typeof f!=='function')return;
+  window[n]=function(){
+   var first=db.sales[0]&&db.sales[0].id,n0=db.sales.length,sd=saleDialog;
+   saleDialog=function(){};            /* tahan struk otomatis; ditampilkan lewat layar sukses */
+   var r;try{r=f.apply(this,arguments)}finally{saleDialog=sd}
+   try{if(db.sales.length>n0&&db.sales[0]&&db.sales[0].id!==first)okModal(db.sales[0])}catch(e){console.error('Layar sukses',e)}
+   return r;
+  };
+ });
+ /* Tombol akhir pembayaran langsung: "Bayar" */
+ var _op=openPayment;
+ openPayment=function(){
+  var r=_op.apply(this,arguments);
+  try{Array.prototype.forEach.call(document.querySelectorAll('#modalHost .actions button.primary'),function(b){if(/Selesaikan Pembayaran/i.test(b.textContent))b.textContent='Bayar'})}catch(e){}
+  return r;
+ };
+})();
+</script>
+<!-- WARTEG STORY PATCH 1.0.11 END -->
+
+
+<!-- WARTEG STORY PATCH 1.0.12 • SINKRON OFFLINE-AMAN: GABUNG DATA (BUKAN TIMPA), SAMBUNG ULANG OTOMATIS, INDIKATOR SINKRON • ADD-ON ONLY -->
+<style id="ws-sync-style">
+#wsSyncBadge{position:fixed;left:10px;bottom:10px;z-index:60;padding:6px 12px;border-radius:999px;font:600 12px/1.2 system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.72);pointer-events:none;display:none;max-width:80vw}
+@media print{#wsSyncBadge{display:none!important}}
+</style>
+<script>
+(function(){
+ 'use strict';
+ var DIRTY_KEY='ws_sync_dirty',MAXDOC=950000,RANK={'Menunggu':1,'Sedang Diproses':2,'Selesai':3};
+ function clone(v){return JSON.parse(JSON.stringify(v))}
+ function dirty(){try{return localStorage.getItem(DIRTY_KEY)==='1'}catch(e){return false}}
+ function setDirty(v){try{if(v)localStorage.setItem(DIRTY_KEY,'1');else localStorage.removeItem(DIRTY_KEY)}catch(e){}}
+ function logKey(x){return [x.date,x.name,x.delta,x.reason].join('|')}
+
+ /* ===== Penggabung data outlet: tidak ada transaksi yang hilang saat offline lalu online ===== */
+ function union(l,r,keyFn,pick,dateField){
+  var map=new Map();
+  (r||[]).forEach(function(x){map.set(keyFn(x),x)});
+  (l||[]).forEach(function(x){
+   var k=keyFn(x);
+   if(!map.has(k))map.set(k,x);
+   else if(pick)map.set(k,pick(x,map.get(k)));
+  });
+  var out=Array.from(map.values());
+  if(dateField)out.sort(function(a,b){return String(b[dateField]||'').localeCompare(String(a[dateField]||''))});
+  return out;
+ }
+ function mergeBranch(L,R,isDirty){
+  L=L||{};R=R||{};
+  var M=clone(R);
+  M.sales=union(L.sales,R.sales,function(x){return x.id},function(l,r){var lp=l.status==='paid',rp=r.status==='paid';if(lp&&!rp)return r;if(!lp&&rp)return l;return r},'date');
+  M.expenses=union(L.expenses,R.expenses,function(x){return x.id||[x.date||x.day,x.amount,x.note||x.name].join('|')},null,'date');
+  M.settlements=union(L.settlements,R.settlements,function(x){return x.id||x.date},null,'date');
+  M.stocklog=union(L.stocklog,R.stocklog,logKey,null,'date');
+  if(L.kitchenOrders||R.kitchenOrders)M.kitchenOrders=union(L.kitchenOrders,R.kitchenOrders,function(x){return x.id},function(l,r){return (RANK[l.status]||0)>(RANK[r.status]||0)?l:r},'createdAt');
+  /* stok: stok Cloud + perubahan stok lokal yang belum pernah terkirim */
+  var rKeys=new Set((R.stocklog||[]).map(logKey)),delta={};
+  (L.stocklog||[]).forEach(function(x){if(!rKeys.has(logKey(x)))delta[x.name]=(delta[x.name]||0)+(Number(x.delta)||0)});
+  var rIds=new Set();
+  M.products=(R.products||[]).map(function(p){rIds.add(p.id);var c=clone(p);if(delta[c.name])c.stock=(Number(c.stock)||0)+delta[c.name];return c});
+  (L.products||[]).forEach(function(p){if(!rIds.has(p.id))M.products.push(clone(p))});
+  /* meja & pesanan tersimpan: milik perangkat ini bila ada perubahan lokal yang belum terkirim */
+  if(isDirty){if(L.tables)M.tables=clone(L.tables);if(L.savedOrders)M.savedOrders=clone(L.savedOrders)}
+  return M;
+ }
+ window.wsMergeBranch=mergeBranch;
+
+ /* ===== Data masuk dari Cloud digabung, bukan menimpa ===== */
+ var _abc=applyBranchCloud;
+ applyBranchCloud=function(id,data){
+  try{syncActiveOutletData()}catch(e){}
+  var local=db.outletData&&db.outletData[id],merged=local?mergeBranch(local,data,dirty()):data;
+  _abc(id,merged);
+  if(local&&dirty())setTimeout(function(){cloudPush()},600);
+ };
+
+ /* ===== Kirim ke Cloud: transaksi baca-gabung-tulis, tanpa menimpa perangkat lain ===== */
+ var timer=null,pushing=false,again=false,lastSaveAt=0,lastPushed={},lastPushOK=0;
+ async function pushBranch(id,startedAt){
+  var local=db.outletData&&db.outletData[id];if(!local)return;
+  var str=JSON.stringify(local);if(lastPushed[id]===str)return;
+  var ref=branchRef(id),result=null,wasDirty=dirty();
+  await cloudDb.runTransaction(async function(tx){
+   var snap=await tx.get(ref),merged=local;
+   if(snap.exists){var rb=null;try{rb=JSON.parse((snap.data()||{}).data)}catch(e){}if(rb)merged=mergeBranch(local,rb,wasDirty)}
+   var payload=JSON.stringify(merged),bytes=(typeof TextEncoder!=='undefined')?new TextEncoder().encode(payload).length:payload.length;
+   if(bytes>MAXDOC){var o=db.outlets.find(function(x){return x.id===id});throw new Error('Data outlet '+(o?o.name:id)+' terlalu besar untuk Cloud ('+Math.round(bytes/1024)+' KB, batas ±1000 KB). Kosongkan foto menu atau arsipkan riwayat lama.')}
+   var stamp=Date.now();lastCloudWrites[id]=stamp;result=merged;
+   tx.set(ref,{data:payload,updatedAt:stamp});
+  });
+  if(lastSaveAt<=startedAt){db.outletData[id]=result;if(id===outlet)activateOutletData(id);lastPushed[id]=JSON.stringify(result);persistCloudState()}
+  else lastPushed[id]=null;
+ }
+ async function pushManagement(){
+  if(!(user&&user.role==='Admin'))return;     /* hanya perangkat Admin yang boleh mengubah data administrasi */
+  var ref=managementRef();
+  await cloudDb.runTransaction(async function(tx){
+   var s=await tx.get(ref);
+   if(s.exists&&(Number((s.data()||{}).updatedAt)||0)>(lastCloudWrites.management||0))return;   /* ada versi lebih baru dari perangkat lain */
+   var stamp=Date.now();lastCloudWrites.management=stamp;
+   tx.set(ref,{schema:'outlet-separated-v1',management:JSON.stringify(managementSnapshot()),updatedAt:stamp});
+  });
+ }
+ async function doPush(){
+  if(pushing){again=true;return}
+  if(!cloudOn||!cloudDb||!navigator.onLine)return;
+  pushing=true;var started=Date.now();
+  try{
+   syncActiveOutletData();
+   await pushManagement();
+   for(var i=0;i<db.outlets.length;i++)await pushBranch(db.outlets[i].id,started);
+   if(lastSaveAt<=started){setDirty(false);lastPushOK=Date.now()}
+  }catch(e){toast('Cloud sync gagal: '+((e&&e.message)||e)+'. Data tetap aman di perangkat.')}
+  finally{pushing=false;if(again){again=false;schedule(300)}}
+ }
+ function schedule(ms){clearTimeout(timer);timer=setTimeout(doPush,ms==null?500:ms)}
+ cloudPush=function(){lastSaveAt=Date.now();setDirty(true);schedule(500)};
+ window.addEventListener('pagehide',function(){if(cloudOn&&navigator.onLine)doPush()});
+
+ /* ===== Sambung Cloud: gabungkan data lokal yang belum terkirim, jangan menimpanya ===== */
+ connectCloudConfig=async function(cfg){
+  if(!navigator.onLine)throw new Error('Sedang offline. Sambungkan internet untuk mengaktifkan cloud.');
+  await loadScripts(['https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js']);
+  cloudDb=getFirebaseApp(cfg).firestore();activeCloudConfig=cfg;
+  var mref=managementRef(),snap=await mref.get(),hadRemote=snap.exists;
+  syncActiveOutletData();
+  var localBranches=clone(db.outletData||{});
+  if(snap.exists){
+   var remote=snap.data()||{};
+   if(remote.schema==='outlet-separated-v1'&&remote.management){
+    applyManagement(JSON.parse(remote.management));
+    lastCloudWrites.management=Number(remote.updatedAt)||0;
+    for(var i=0;i<db.outlets.length;i++){
+     var o=db.outlets[i],bs=await branchRef(o.id).get();
+     if(bs.exists){
+      var rb=null;try{rb=JSON.parse((bs.data()||{}).data)}catch(e){}
+      lastCloudWrites[o.id]=Number((bs.data()||{}).updatedAt)||0;
+      if(rb)db.outletData[o.id]=localBranches[o.id]?mergeBranch(localBranches[o.id],rb,true):rb;
+     }else if(!db.outletData[o.id]){
+      var center=(db.outlets.find(function(x){return x.id==='o1'})||db.outlets[0]).id;
+      db.outletData[o.id]=clone(db.outletData[center]);
+     }
+    }
+    db=normalizeMultiOutlet(db);
+   }else if(remote.data){
+    var legacy;try{legacy=JSON.parse(remote.data)}catch(e){throw new Error('Data Cloud lama tidak dapat dibaca: '+e.message)}
+    if(!Array.isArray(legacy.products))throw new Error('Dokumen Cloud lama tidak memiliki data POS yang valid.');
+    Object.assign(db,legacy);db=normalizeMultiOutlet(db);
+   }else throw new Error('Dokumen administrasi Cloud tidak dikenali.');
+  }else{
+   db.cloudConfig=JSON.stringify(cfg);
+   var c0=(db.outlets.find(function(x){return x.id==='o1'})||db.outlets[0]).id;
+   db.outlets.forEach(function(o){if(!db.outletData[o.id])db.outletData[o.id]=clone(db.outletData[c0])});
+  }
+  try{activateOutletData(outlet)}catch(e){}
+  cloudOn=true;lastSaveAt=Date.now();
+  if(!hadRemote){var st=Date.now();lastCloudWrites.management=st;await mref.set({schema:'outlet-separated-v1',management:JSON.stringify(managementSnapshot()),updatedAt:st})}
+  lastPushed={};await doPush();
+  watchCloud();persistCloudState();
+  return hadRemote;
+ };
+
+ /* ===== Sambung ulang otomatis (saat aplikasi dibuka & saat internet kembali) ===== */
+ async function autoConnect(){
+  if(cloudOn||cloudConnecting||!navigator.onLine)return;
+  var raw=db.cloudConfig||(db.settings&&db.settings.cloudConfig);if(!raw)return;
+  var cfg;try{cfg=JSON.parse(raw)}catch(e){return}
+  if(!cfg.apiKey||!cfg.projectId)return;
+  cloudConnecting=true;
+  try{
+   await connectCloudConfig(cfg);
+   var st=document.getElementById('cloudStatus');if(st)st.textContent='Terhubung • realtime aktif';
+   if(user)render();
+  }catch(e){console.warn('Sambung Cloud otomatis gagal',e)}
+  finally{cloudConnecting=false}
+ }
+ window.addEventListener('online',function(){setTimeout(autoConnect,800);if(cloudOn)schedule(800)});
+ setTimeout(autoConnect,2500);
+ setInterval(function(){if(!cloudOn)autoConnect()},45000);
+
+ /* ===== Indikator sinkron ===== */
+ var badge=document.createElement('div');badge.id='wsSyncBadge';document.body.appendChild(badge);
+ function paint(){
+  var hasCfg=!!(db.cloudConfig||(db.settings&&db.settings.cloudConfig));
+  if(!user||!hasCfg){badge.style.display='none';return}
+  var t,c;
+  if(!navigator.onLine){t='Offline • data aman di perangkat'+(dirty()?' • menunggu sinkron':'');c='#b7791f'}
+  else if(!cloudOn){t='Menyambung ke Cloud…';c='#b7791f'}
+  else if(dirty()||pushing){t='Menyinkronkan…';c='#2b6cb0'}
+  else{t='Tersinkron ✓';c='#1f7a45'}
+  badge.textContent=t;badge.style.background=c;badge.style.display='block';
+ }
+ setInterval(paint,1500);
+})();
+</script>
+<!-- WARTEG STORY PATCH 1.0.12 END -->
+
+
+<!-- WARTEG STORY PATCH 1.0.13 • LAUNCHER: SIMPAN ALAMAT SERVER → CEK UPDATE → BUKA VERSI TERBARU DARI GITHUB PAGES • ADD-ON ONLY -->
+<script>
+(function(){
+ 'use strict';
+ if(/\.github\.io$/i.test(location.hostname))return;      /* di GitHub Pages sudah memakai cek versi sendiri */
+ var URL_KEY='ws_launcher_update_url',PAGES_KEY='ws_pages_url',OK_KEY='ws_pages_ok',AUTO_KEY='ws_auto_install';
+ function ls(k){try{return localStorage.getItem(k)}catch(e){return null}}
+ function put(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+ function say(m){if(typeof wsStatus==='function')wsStatus(m);else{var s=document.getElementById('wsLauncherStatus');if(s)s.textContent=m}}
+ function setBtn(t,d){var b=document.querySelector('#wsLauncher .ws-update');if(!b)return;b.disabled=!!d;b.innerHTML='<span aria-hidden="true">↻</span> '+t}
+ function pagesUrl(raw){var r=wsParseGithubRepo(raw);return 'https://'+String(r.owner).toLowerCase()+'.github.io/'+r.repo+'/'}
+ var busy=false;
+ async function check(manual){
+  if(busy)return;
+  var f=document.getElementById('wsServerAddress'),raw=((f&&f.value)||'').trim()||ls(URL_KEY)||'';
+  if(!raw){if(manual){say('Masukkan link GitHub repository terlebih dahulu.');if(f)f.focus()}return}
+  var u;try{u=pagesUrl(raw)}catch(e){if(manual)say(e.message||'Link GitHub tidak valid.');return}
+  put(URL_KEY,raw);if(f&&!f.value)f.value=raw;
+  if(!navigator.onLine){if(manual)say('Tidak ada internet. Sambungkan internet lalu coba lagi.');return}
+  busy=true;setBtn('MEMERIKSA UPDATE…',true);say('Menghubungkan ke GitHub untuk memeriksa versi terbaru…');
+  try{
+   var r=await fetch(u+'version.json?t='+Date.now(),{cache:'no-store'});
+   if(!r.ok)throw new Error(r.status===404?'Web aplikasi belum terbit di GitHub Pages. Pastikan Pages aktif (Source: GitHub Actions) dan robot Web Aplikasi sudah hijau.':'GitHub gagal merespons (HTTP '+r.status+').');
+   var j=await r.json();
+   put(PAGES_KEY,u);put(OK_KEY,'1');
+   say('Versi terbaru v'+(j.version||'?')+' ditemukan. Membuka…');
+   setTimeout(function(){location.replace(u)},700);
+   return;
+  }catch(e){
+   var m=(e&&e.message)||'Gagal memeriksa update.';
+   say(/Failed to fetch|NetworkError/i.test(m)?'Tidak dapat terhubung ke GitHub. Periksa koneksi internet.':m);
+  }
+  busy=false;setBtn('CEK UPDATE / PATCH',false);
+ }
+ window.wsCheckUpdate=function(){return check(true)};
+ /* Saat dibuka: offline tapi pernah tersambung -> buka versi tersimpan; online -> cek otomatis */
+ var saved=ls(PAGES_KEY);
+ if(saved&&!navigator.onLine&&ls(OK_KEY)==='1'){location.replace(saved);return}
+ if(ls(AUTO_KEY)!=='0')setTimeout(function(){check(false)},1200);
+})();
+</script>
+<!-- WARTEG STORY PATCH 1.0.13 END -->
+
 </body></html>
