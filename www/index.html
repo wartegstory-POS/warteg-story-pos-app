@@ -2126,4 +2126,22 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 </script>
 <!-- WARTEG STORY PATCH 1.0.13 END -->
 
+
+<!-- WARTEG STORY PATCH 1.0.14 • LABEL VERSI DI LAYAR LOGIN MENGIKUTI VERSI TERBARU • ADD-ON ONLY -->
+<script>
+(function(){
+ 'use strict';
+ var VER='__WS_VER__';                         /* diisi otomatis oleh GitHub Actions */
+ if(/^__/.test(VER))return;                    /* file mentah (belum diproses robot): biarkan label bawaan */
+ function apply(){
+  Array.prototype.forEach.call(document.querySelectorAll('p.muted'),function(p){
+   if(/^v[\d.]+\s•\sMulti-Outlet Terpisah$/.test((p.textContent||'').trim()))p.textContent='v'+VER+' • Multi-Outlet Terpisah';
+  });
+ }
+ apply();
+ setTimeout(apply,1500);                      /* jaga-jaga bila layar login digambar ulang */
+})();
+</script>
+<!-- WARTEG STORY PATCH 1.0.14 END -->
+
 </body></html>
