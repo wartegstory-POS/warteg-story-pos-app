@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag rilis (contoh v1.0.5)'
+        description: 'Tag rilis (contoh v1.0.6)'
         required: true
 
 permissions:
@@ -57,7 +57,9 @@ jobs:
         run: |
           DIR=android/app/src/main/java/id/wartegstory/pos
           mkdir -p $DIR
-          cp android-src/PrintBridgePlugin.java android-src/MainActivity.java $DIR/
+          SRC=android-src
+          [ -f PrintBridgePlugin.java ] && SRC=.
+          cp $SRC/PrintBridgePlugin.java $SRC/MainActivity.java $DIR/
           ls -la $DIR
 
       - name: Pasang icon Warteg Story
