@@ -31,12 +31,17 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Isi versi dan repo ke salinan bawaan
+        run: |
+          VER="${TAG#v}"
+          sed -i "s/__WS_VER__/${VER}/g; s#__WS_REPO__#${GITHUB_REPOSITORY}#g" www/index.html
+
       - name: Arahkan aplikasi ke GitHub Pages
         run: |
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           REPO="${GITHUB_REPOSITORY#*/}"
           URL="https://${OWNER}.github.io/${REPO}/"
-          jq --arg u "$URL" '.server.url=$u | .server.cleartext=false | .server.errorPath="offline.html"' capacitor.config.json > cap.tmp
+          jq --arg u "$URL" '.server.url=$u | .server.cleartext=false | .server.errorPath="offline.html" | .server.allowNavigation=["*.github.io"]' capacitor.config.json > cap.tmp
           mv cap.tmp capacitor.config.json
           cat capacitor.config.json
 
