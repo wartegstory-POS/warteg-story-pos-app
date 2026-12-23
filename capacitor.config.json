@@ -2,6 +2,13 @@
   "appId": "id.wartegstory.pos",
   "appName": "Warteg Story POS",
   "webDir": "www",
-  "server": { "androidScheme": "https" },
-  "android": { "webContentsDebuggingEnabled": false }
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": [
+      "*.github.io"
+    ]
+  },
+  "android": {
+    "webContentsDebuggingEnabled": false
+  }
 }
