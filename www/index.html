@@ -1913,52 +1913,91 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 <script>
 (function(){
  'use strict';
- var DIRTY_KEY='ws_sync_dirty',MAXDOC=950000,RANK={'Menunggu':1,'Sedang Diproses':2,'Selesai':3};
+ var DIRTY_KEY='ws_sync_dirty',BASE_KEY='ws_sync_base',MAXDOC=950000,RANK={'Menunggu':1,'Sedang Diproses':2,'Selesai':3};
  function clone(v){return JSON.parse(JSON.stringify(v))}
  function dirty(){try{return localStorage.getItem(DIRTY_KEY)==='1'}catch(e){return false}}
  function setDirty(v){try{if(v)localStorage.setItem(DIRTY_KEY,'1');else localStorage.removeItem(DIRTY_KEY)}catch(e){}}
  function logKey(x){return [x.date,x.name,x.delta,x.reason].join('|')}
-
+ function h(s){var x=5381,i=s.length;while(i)x=(x*33)^s.charCodeAt(--i);return (x>>>0).toString(36)}
+ function sig(v){return h(JSON.stringify(v===undefined?null:v))}
+ var bases={};try{bases=JSON.parse(localStorage.getItem(BASE_KEY)||'{}')}catch(e){bases={}}
+ function saveBases(){try{localStorage.setItem(BASE_KEY,JSON.stringify(bases))}catch(e){}}
+ /* sidik jari kondisi terakhir yang diketahui sama dengan Cloud (dasar penggabungan 3 arah) */
+ function makeBase(M){
+  var b={s:{},ck:{},p:{}};
+  Object.keys(M.settings||{}).forEach(function(k){b.s[k]=sig(M.settings[k])});
+  b.pr=sig(M.promos);b.cc=sig(M.customCategories);
+  Object.keys(M.categoryKitchen||{}).forEach(function(k){b.ck[k]=sig(M.categoryKitchen[k])});
+  (M.products||[]).forEach(function(p){var o={};Object.keys(p).forEach(function(f){o[f]=sig(p[f])});b.p[p.id]=o});
+  return b;
+ }
+ /* nilai lokal menang bila lokal berubah dari dasar; selain itu nilai Cloud menang */
+ function pick3(lv,rv,bs){if(bs===undefined)return rv===undefined?lv:rv;return sig(lv)!==bs?lv:rv}
+ function mergeMap(L,R,Bm){
+  var out={},keys={};Object.keys(R||{}).forEach(function(k){keys[k]=1});Object.keys(L||{}).forEach(function(k){keys[k]=1});
+  Object.keys(keys).forEach(function(k){var v=pick3((L||{})[k],(R||{})[k],Bm?Bm[k]:undefined);if(v!==undefined)out[k]=clone(v)});
+  return out;
+ }
+ function mergeProducts(L,R,B){
+  var rMap={},lMap={},out=[],bp=(B&&B.p)||null;
+  (R||[]).forEach(function(p){rMap[p.id]=p});(L||[]).forEach(function(p){lMap[p.id]=p});
+  function changed(l,b){if(!b)return true;return Object.keys(l).some(function(f){return f!=='stock'&&sig(l[f])!==b[f]})}
+  (R||[]).forEach(function(r){
+   var l=lMap[r.id],b=bp&&bp[r.id];
+   if(!l){if(b)return;out.push(clone(r));return}     /* sudah ada di dasar tapi hilang lokal = dihapus lokal */
+   var m={},keys={};Object.keys(r).forEach(function(k){keys[k]=1});Object.keys(l).forEach(function(k){keys[k]=1});
+   Object.keys(keys).forEach(function(f){if(f==='stock'){m.stock=r.stock;return}var v=pick3(l[f],r[f],b?b[f]:undefined);if(v!==undefined)m[f]=clone(v)});
+   out.push(m);
+  });
+  (L||[]).forEach(function(l){if(rMap[l.id])return;var b=bp&&bp[l.id];if(b&&!changed(l,b))return;out.push(clone(l))});
+  return out;
+ }
  /* ===== Penggabung data outlet: tidak ada transaksi yang hilang saat offline lalu online ===== */
  function union(l,r,keyFn,pick,dateField){
   var map=new Map();
   (r||[]).forEach(function(x){map.set(keyFn(x),x)});
-  (l||[]).forEach(function(x){
-   var k=keyFn(x);
-   if(!map.has(k))map.set(k,x);
-   else if(pick)map.set(k,pick(x,map.get(k)));
-  });
+  (l||[]).forEach(function(x){var k=keyFn(x);if(!map.has(k))map.set(k,x);else if(pick)map.set(k,pick(x,map.get(k)))});
   var out=Array.from(map.values());
   if(dateField)out.sort(function(a,b){return String(b[dateField]||'').localeCompare(String(a[dateField]||''))});
   return out;
  }
- function mergeBranch(L,R,isDirty){
-  L=L||{};R=R||{};
-  var M=clone(R);
+ function mergeBranch(L,R,B,isDirty,epochL){
+  L=L||{};R=R||{};epochL=Number(epochL)||0;
+  var Re=Number(R._epoch)||0;
+  if(Re>epochL){var X=clone(R);delete X._epoch;return X}    /* Cloud sudah direset lebih baru: ikuti Cloud */
+  if(Re<epochL){return clone(L)}                            /* perangkat ini yang mereset: data lokal menang */
+  var M=clone(R);delete M._epoch;
   M.sales=union(L.sales,R.sales,function(x){return x.id},function(l,r){var lp=l.status==='paid',rp=r.status==='paid';if(lp&&!rp)return r;if(!lp&&rp)return l;return r},'date');
   M.expenses=union(L.expenses,R.expenses,function(x){return x.id||[x.date||x.day,x.amount,x.note||x.name].join('|')},null,'date');
   M.settlements=union(L.settlements,R.settlements,function(x){return x.id||x.date},null,'date');
   M.stocklog=union(L.stocklog,R.stocklog,logKey,null,'date');
   if(L.kitchenOrders||R.kitchenOrders)M.kitchenOrders=union(L.kitchenOrders,R.kitchenOrders,function(x){return x.id},function(l,r){return (RANK[l.status]||0)>(RANK[r.status]||0)?l:r},'createdAt');
-  /* stok: stok Cloud + perubahan stok lokal yang belum pernah terkirim */
+  /* pengaturan, promo, kategori: perubahan lokal terbaru menang; yang tidak diubah lokal mengikuti Cloud */
+  M.settings=mergeMap(L.settings,R.settings,B&&B.s);
+  var pv=pick3(L.promos,R.promos,B?B.pr:undefined);M.promos=clone(pv===undefined?[]:pv);
+  var cv=pick3(L.customCategories,R.customCategories,B?B.cc:undefined);M.customCategories=clone(cv===undefined?[]:cv);
+  if(L.categoryKitchen||R.categoryKitchen)M.categoryKitchen=mergeMap(L.categoryKitchen,R.categoryKitchen,B&&B.ck);
+  /* menu per item; stok = stok Cloud + perubahan stok lokal yang belum terkirim */
   var rKeys=new Set((R.stocklog||[]).map(logKey)),delta={};
   (L.stocklog||[]).forEach(function(x){if(!rKeys.has(logKey(x)))delta[x.name]=(delta[x.name]||0)+(Number(x.delta)||0)});
-  var rIds=new Set();
-  M.products=(R.products||[]).map(function(p){rIds.add(p.id);var c=clone(p);if(delta[c.name])c.stock=(Number(c.stock)||0)+delta[c.name];return c});
-  (L.products||[]).forEach(function(p){if(!rIds.has(p.id))M.products.push(clone(p))});
-  /* meja & pesanan tersimpan: milik perangkat ini bila ada perubahan lokal yang belum terkirim */
+  M.products=mergeProducts(L.products,R.products,B);
+  M.products.forEach(function(p){if(delta[p.name]&&rIdHas(R.products,p.id))p.stock=(Number(p.stock)||0)+delta[p.name]});
   if(isDirty){if(L.tables)M.tables=clone(L.tables);if(L.savedOrders)M.savedOrders=clone(L.savedOrders)}
   return M;
  }
- window.wsMergeBranch=mergeBranch;
+ function rIdHas(list,id){return (list||[]).some(function(p){return p.id===id})}
+ window.wsMergeBranch=mergeBranch;window.wsMakeBase=makeBase;
 
  /* ===== Data masuk dari Cloud digabung, bukan menimpa ===== */
  var _abc=applyBranchCloud;
  applyBranchCloud=function(id,data){
   try{syncActiveOutletData()}catch(e){}
-  var local=db.outletData&&db.outletData[id],merged=local?mergeBranch(local,data,dirty()):data;
+  var local=db.outletData&&db.outletData[id],epochL=(db.branchEpoch&&db.branchEpoch[id])||0,Re=Number(data._epoch)||0;
+  var merged=local?mergeBranch(local,data,bases[id],dirty(),epochL):(function(){var x=clone(data);delete x._epoch;return x})();
+  if(Re>epochL){db.branchEpoch=db.branchEpoch||{};db.branchEpoch[id]=Re}
   _abc(id,merged);
-  if(local&&dirty())setTimeout(function(){cloudPush()},600);
+  var rb=clone(data);delete rb._epoch;bases[id]=makeBase(rb);saveBases();
+  if(local&&dirty()&&Re<=epochL)setTimeout(function(){cloudPush()},600);
  };
 
  /* ===== Kirim ke Cloud: transaksi baca-gabung-tulis, tanpa menimpa perangkat lain ===== */
@@ -1966,27 +2005,32 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
  async function pushBranch(id,startedAt){
   var local=db.outletData&&db.outletData[id];if(!local)return;
   var str=JSON.stringify(local);if(lastPushed[id]===str)return;
-  var ref=branchRef(id),result=null,wasDirty=dirty();
+  var ref=branchRef(id),result=null,wasDirty=dirty(),epochL=(db.branchEpoch&&db.branchEpoch[id])||0,remoteEpoch=0;
   await cloudDb.runTransaction(async function(tx){
-   var snap=await tx.get(ref),merged=local;
-   if(snap.exists){var rb=null;try{rb=JSON.parse((snap.data()||{}).data)}catch(e){}if(rb)merged=mergeBranch(local,rb,wasDirty)}
-   var payload=JSON.stringify(merged),bytes=(typeof TextEncoder!=='undefined')?new TextEncoder().encode(payload).length:payload.length;
+   var snap=await tx.get(ref),merged=local;remoteEpoch=0;
+   if(snap.exists){var rb=null;try{rb=JSON.parse((snap.data()||{}).data)}catch(e){}if(rb){remoteEpoch=Number(rb._epoch)||0;merged=mergeBranch(local,rb,bases[id],wasDirty,epochL)}}
+   var outDoc=clone(merged);if(Math.max(epochL,remoteEpoch)>0)outDoc._epoch=Math.max(epochL,remoteEpoch);
+   var payload=JSON.stringify(outDoc),bytes=(typeof TextEncoder!=='undefined')?new TextEncoder().encode(payload).length:payload.length;
    if(bytes>MAXDOC){var o=db.outlets.find(function(x){return x.id===id});throw new Error('Data outlet '+(o?o.name:id)+' terlalu besar untuk Cloud ('+Math.round(bytes/1024)+' KB, batas ±1000 KB). Kosongkan foto menu atau arsipkan riwayat lama.')}
    var stamp=Date.now();lastCloudWrites[id]=stamp;result=merged;
    tx.set(ref,{data:payload,updatedAt:stamp});
   });
+  if(remoteEpoch>epochL){db.branchEpoch=db.branchEpoch||{};db.branchEpoch[id]=remoteEpoch}
+  bases[id]=makeBase(result);saveBases();
   if(lastSaveAt<=startedAt){db.outletData[id]=result;if(id===outlet)activateOutletData(id);lastPushed[id]=JSON.stringify(result);persistCloudState()}
   else lastPushed[id]=null;
  }
  async function pushManagement(){
-  if(!(user&&user.role==='Admin'))return;     /* hanya perangkat Admin yang boleh mengubah data administrasi */
+  var force=!!window.__wsForceMgmt;
+  if(!force&&!(user&&user.role==='Admin'))return;     /* hanya perangkat Admin yang boleh mengubah data administrasi */
   var ref=managementRef();
   await cloudDb.runTransaction(async function(tx){
    var s=await tx.get(ref);
-   if(s.exists&&(Number((s.data()||{}).updatedAt)||0)>(lastCloudWrites.management||0))return;   /* ada versi lebih baru dari perangkat lain */
+   if(!force&&s.exists&&(Number((s.data()||{}).updatedAt)||0)>(lastCloudWrites.management||0))return;   /* ada versi lebih baru dari perangkat lain */
    var stamp=Date.now();lastCloudWrites.management=stamp;
    tx.set(ref,{schema:'outlet-separated-v1',management:JSON.stringify(managementSnapshot()),updatedAt:stamp});
   });
+  window.__wsForceMgmt=false;
  }
  async function doPush(){
   if(pushing){again=true;return}
@@ -2002,6 +2046,7 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
  }
  function schedule(ms){clearTimeout(timer);timer=setTimeout(doPush,ms==null?500:ms)}
  cloudPush=function(){lastSaveAt=Date.now();setDirty(true);schedule(500)};
+ window.wsSyncReset=function(){lastPushed={};bases={};saveBases();setDirty(true)};
  window.addEventListener('pagehide',function(){if(cloudOn&&navigator.onLine)doPush()});
 
  /* ===== Sambung Cloud: gabungkan data lokal yang belum terkirim, jangan menimpanya ===== */
@@ -2022,7 +2067,8 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
      if(bs.exists){
       var rb=null;try{rb=JSON.parse((bs.data()||{}).data)}catch(e){}
       lastCloudWrites[o.id]=Number((bs.data()||{}).updatedAt)||0;
-      if(rb)db.outletData[o.id]=localBranches[o.id]?mergeBranch(localBranches[o.id],rb,true):rb;
+      var re=rb?Number(rb._epoch)||0:0,le=(db.branchEpoch&&db.branchEpoch[o.id])||0;
+      if(rb){var rb2=clone(rb);delete rb2._epoch;db.outletData[o.id]=localBranches[o.id]?mergeBranch(localBranches[o.id],rb,bases[o.id],true,le):rb2;if(re>le){db.branchEpoch=db.branchEpoch||{};db.branchEpoch[o.id]=re}bases[o.id]=makeBase(rb2)}
      }else if(!db.outletData[o.id]){
       var center=(db.outlets.find(function(x){return x.id==='o1'})||db.outlets[0]).id;
       db.outletData[o.id]=clone(db.outletData[center]);
@@ -2042,7 +2088,8 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
   try{activateOutletData(outlet)}catch(e){}
   cloudOn=true;lastSaveAt=Date.now();
   if(!hadRemote){var st=Date.now();lastCloudWrites.management=st;await mref.set({schema:'outlet-separated-v1',management:JSON.stringify(managementSnapshot()),updatedAt:st})}
-  lastPushed={};await doPush();
+  saveBases();lastPushed={};await doPush();
+  try{localStorage.setItem('ws_firebase_config',JSON.stringify(cfg))}catch(e){}
   watchCloud();persistCloudState();
   return hadRemote;
  };
@@ -2050,6 +2097,7 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
  /* ===== Sambung ulang otomatis (saat aplikasi dibuka & saat internet kembali) ===== */
  async function autoConnect(){
   if(cloudOn||cloudConnecting||!navigator.onLine)return;
+  try{if(localStorage.getItem('ws_cloud_blocked')==='1')return}catch(e){}
   var raw=db.cloudConfig||(db.settings&&db.settings.cloudConfig);if(!raw)return;
   var cfg;try{cfg=JSON.parse(raw)}catch(e){return}
   if(!cfg.apiKey||!cfg.projectId)return;
@@ -2061,6 +2109,7 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
   }catch(e){console.warn('Sambung Cloud otomatis gagal',e)}
   finally{cloudConnecting=false}
  }
+ window.wsAutoConnect=autoConnect;
  window.addEventListener('online',function(){setTimeout(autoConnect,800);if(cloudOn)schedule(800)});
  setTimeout(autoConnect,2500);
  setInterval(function(){if(!cloudOn)autoConnect()},45000);
@@ -2143,5 +2192,253 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 })();
 </script>
 <!-- WARTEG STORY PATCH 1.0.14 END -->
+
+
+<!-- WARTEG STORY PATCH 1.0.15 • DAFTAR PERANGKAT CLOUD, ROLE (TAMBAH/HAPUS TERMASUK BAWAAN), RESET 100%, CONFIG FIREBASE PERMANEN • ADD-ON ONLY -->
+<script>
+(function(){
+ 'use strict';
+ function clone(v){return JSON.parse(JSON.stringify(v))}
+ function ls(k){try{return localStorage.getItem(k)}catch(e){return null}}
+ function put(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+ function del(k){try{localStorage.removeItem(k)}catch(e){}}
+ var CFG_KEY='ws_firebase_config',BLOCK_KEY='ws_cloud_blocked',SETUP_KEY='ws_setup_pending';
+ var PERMS_ALL=(typeof WS_PERMS!=='undefined')?WS_PERMS.map(function(p){return p[0]}):[];
+ /* Config Firebase bawaan (tertanam). Tidak ikut terhapus oleh Reset. */
+ var DEFAULT_FB='{"apiKey":"AIzaSyANOs8Cn-ILSzbKCjqQ-6ovwFtFmHW-a24","authDomain":"warteg-story.firebaseapp.com","projectId":"warteg-story","storageBucket":"warteg-story.firebasestorage.app","messagingSenderId":"834246547096","appId":"1:834246547096:web:0674ef7c8956fd28aae2ed"}';
+
+ /* ===== 1. Config Firebase permanen ===== */
+ function cfgRaw(){return ls(CFG_KEY)||db.cloudConfig||(db.settings&&db.settings.cloudConfig)||DEFAULT_FB}
+ function applyCfg(){
+  var raw=cfgRaw();if(!raw)return;
+  db.cloudConfig=raw;if(db.settings)db.settings.cloudConfig=raw;
+  Object.keys(db.outletData||{}).forEach(function(id){var s=db.outletData[id]&&db.outletData[id].settings;if(s)s.cloudConfig=raw});
+  put(CFG_KEY,raw);
+ }
+ applyCfg();
+ if(typeof cloudConnect==='function'){
+  var _cc=cloudConnect;
+  cloudConnect=async function(){del(BLOCK_KEY);var r=await _cc.apply(this,arguments);try{if(db.cloudConfig)put(CFG_KEY,db.cloudConfig)}catch(e){}return r};
+ }
+
+ /* ===== 2. Role: tambah & hapus, termasuk bawaan (kecuali Admin) ===== */
+ function ensureRoles(){
+  if(!Array.isArray(db.roleDefs)){
+   db.roleDefs=[{id:'role_admin',name:'Admin',base:'Admin',permissions:PERMS_ALL.slice()},{id:'role_kasir',name:'Kasir',base:'Kasir',permissions:['kasir','dine']},{id:'role_supervisor',name:'Supervisor',base:'Supervisor',permissions:['kasir','dine','laporan']}];
+  }
+  if(!Array.isArray(db.deletedRoles))db.deletedRoles=[];
+  if(!db.roleDefs.some(function(r){return r.name==='Admin'}))db.roleDefs.unshift({id:'role_admin',name:'Admin',base:'Admin',permissions:PERMS_ALL.slice()});
+  ((db.settings&&db.settings.customRoles)||[]).forEach(function(r){
+   if(r&&r.name&&db.deletedRoles.indexOf(r.name)<0&&!db.roleDefs.some(function(x){return x.name===r.name}))db.roleDefs.push({id:r.id||uid('role_'),name:r.name,base:'Kasir',permissions:r.permissions||[]});
+  });
+ }
+ roleTabs=function(){ensureRoles();return db.roleDefs.map(function(r){return r.name})};
+ function usersOf(name){return db.accounts.filter(function(a){return a.customRole===name||(a.role===name&&!a.customRole)})}
+ function permLabel(n){return n>=PERMS_ALL.length?'Semua akses':int(n)+' akses'}
+ function roleCard(){
+  ensureRoles();
+  var rows=db.roleDefs.map(function(r){
+   var n=usersOf(r.name).length,locked=r.name==='Admin';
+   return '<tr><td><b>'+esc(r.name)+'</b>'+(locked?' <small class="muted">(wajib ada)</small>':'')+'</td><td>'+int(n)+' akun</td><td>'+permLabel((r.permissions||[]).length)+'</td><td>'+(locked?'':'<button type="button" onclick="wsRolePerms(\''+esc(r.id)+'\')">Atur Izin</button><button type="button" class="danger" onclick="wsRoleDelete(\''+esc(r.id)+'\')">Hapus</button>')+'</td></tr>';
+  }).join('');
+  return '<div class="card tablewrap" id="wsRoleCard"><div class="row between wrap"><h3 style="margin:0">Role</h3><button type="button" class="primary" onclick="wsRoleAdd()">Tambah Role</button></div><p class="muted">Role bawaan (Kasir, Supervisor) juga bisa dihapus. Admin wajib ada. Akun yang memakai role terhapus dinonaktifkan agar tidak bisa masuk.</p><table><tr><th>Role</th><th>Dipakai</th><th>Izin</th><th>Aksi</th></tr>'+rows+'</table></div>';
+ }
+ var _ra=renderAccounts;
+ renderAccounts=function(){_ra.apply(this,arguments);var c=document.getElementById('content');if(c)c.insertAdjacentHTML('beforeend',roleCard())};
+ window.wsRoleAdd=function(){
+  if(!admin())return;ensureRoles();
+  formDialog('Tambah Role',[{key:'name',label:'Nama Role',maxlength:40},{key:'permissions',label:'Akses yang Diizinkan (centang)',type:'checkboxes',value:[],options:WS_PERMS}],function(d){
+   if(!admin())return;var name=String(d.name||'').trim();
+   if(!name){toast('Isi nama role.');return}
+   if(db.roleDefs.some(function(r){return r.name.toLowerCase()===name.toLowerCase()})){toast('Nama role sudah ada.');return}
+   var def={id:uid('role_'),name:name,base:'Kasir',permissions:d.permissions||[]};
+   db.roleDefs.push(def);db.deletedRoles=(db.deletedRoles||[]).filter(function(x){return x!==name});
+   db.settings.customRoles=db.settings.customRoles||[];db.settings.customRoles.push({id:def.id,name:name,permissions:def.permissions});
+   commit('Tambah Role '+name);try{renderRoleTabs()}catch(e){}
+  },'Role baru bisa dipilih saat membuat akun dan muncul di layar login.');
+ };
+ window.wsRolePerms=function(id){
+  if(!admin())return;ensureRoles();
+  var def=db.roleDefs.find(function(r){return r.id===id});if(!def)return;
+  formDialog('Izin Role '+def.name,[{key:'permissions',label:'Akses yang Diizinkan (centang)',type:'checkboxes',value:def.permissions||[],options:WS_PERMS}],function(d){
+   if(!admin())return;var perms=d.permissions||[];def.permissions=perms.slice();
+   usersOf(def.name).forEach(function(a){if(a.role!=='Admin')a.permissions=perms.slice()});
+   (db.settings.customRoles||[]).forEach(function(r){if(r.name===def.name)r.permissions=perms.slice()});
+   commit('Izin Role '+def.name);
+  },'Izin ini diterapkan ke semua akun dengan role tersebut dan langsung tersinkron ke perangkat lain.');
+ };
+ window.wsRoleDelete=function(id){
+  if(!admin())return;ensureRoles();
+  var def=db.roleDefs.find(function(r){return r.id===id});if(!def)return;
+  if(def.name==='Admin'){toast('Role Admin tidak dapat dihapus karena dibutuhkan untuk mengelola sistem.');return}
+  var users=usersOf(def.name);
+  ask('Hapus role '+def.name+'? '+(users.length?int(users.length)+' akun yang memakainya akan dinonaktifkan. ':'')+'Riwayat transaksi tetap ada.',function(){
+   db.roleDefs=db.roleDefs.filter(function(r){return r.id!==id});
+   db.deletedRoles=(db.deletedRoles||[]).concat([def.name]);
+   var strip=function(s){if(s&&Array.isArray(s.customRoles))s.customRoles=s.customRoles.filter(function(r){return r.name!==def.name})};
+   strip(db.settings);Object.keys(db.outletData||{}).forEach(function(k){strip(db.outletData[k]&&db.outletData[k].settings)});
+   users.forEach(function(a){if(a.role==='Admin')return;a.active=false;if(a.customRole===def.name)a.customRole=''});
+   commit('Hapus Role '+def.name);try{renderRoleTabs()}catch(e){}
+  });
+ };
+ /* Form akun: pilihan role mengikuti daftar role */
+ var _ea=editAccount;
+ editAccount=function(){
+  _ea.apply(this,arguments);ensureRoles();
+  try{
+   var inp=document.getElementById('f_customRole');
+   if(inp){inp.setAttribute('list','wsRoleList');if(!document.getElementById('wsRoleList')){var dl=document.createElement('datalist');dl.id='wsRoleList';dl.innerHTML=db.roleDefs.map(function(r){return '<option value="'+esc(r.name)+'">'}).join('');inp.parentNode.appendChild(dl)}}
+   var sel=document.getElementById('f_role');
+   if(sel){var names=db.roleDefs.map(function(r){return r.name});Array.prototype.slice.call(sel.options).forEach(function(o){if(o.value!==sel.value&&names.indexOf(o.value)<0)o.remove()})}
+  }catch(e){}
+ };
+ /* Role ikut tersinkron lewat data administrasi */
+ var _ms=managementSnapshot;
+ managementSnapshot=function(){var m=_ms.apply(this,arguments);ensureRoles();m.roleDefs=clone(db.roleDefs);m.deletedRoles=clone(db.deletedRoles||[]);m.resetEpoch=db.resetEpoch||0;return m};
+ var _am=applyManagement;
+ applyManagement=function(d){
+  var r=_am.apply(this,arguments);
+  if(d&&Array.isArray(d.roleDefs)){db.roleDefs=clone(d.roleDefs);db.deletedRoles=clone(d.deletedRoles||[])}
+  if(d&&d.resetEpoch)db.resetEpoch=Math.max(db.resetEpoch||0,d.resetEpoch);
+  try{renderRoleTabs()}catch(e){}
+  setTimeout(showSetup,200);
+  return r;
+ };
+ ensureRoles();try{renderRoleTabs()}catch(e){}
+
+ /* ===== 3. Reset 100% (semua data bawaan ikut hilang) kecuali Config Firebase ===== */
+ resetData=function(){
+  if(!admin())return;
+  formDialog('Reset Seluruh Data (100%)',[{key:'word',label:'Ketik RESET untuk menghapus SELURUH data: transaksi, menu, akun, role, outlet, dan semua data bawaan. Yang dipertahankan hanya Config Firebase.'}],function(d){
+   if(!admin())return;
+   if(d.word!=='RESET'){toast('Ketik RESET dengan huruf besar.');return}
+   doReset();
+  },'Ekspor backup sebelum menghapus. Jika Cloud tersambung, reset berlaku juga di Cloud dan di semua perangkat yang tersambung.');
+ };
+ function doReset(){
+  var raw=cfgRaw(),epoch=Date.now();
+  var base=initial();
+  base.products=[];base.promos=[];base.accounts=[];base.expenses=[];base.sales=[];base.stocklog=[];base.settlements=[];base.savedOrders=[];base.customCategories=[];base.audit=[];
+  var nd=normalizeMultiOutlet(base);
+  nd.roleDefs=[{id:'role_admin',name:'Admin',base:'Admin',permissions:PERMS_ALL.slice()}];nd.deletedRoles=[];
+  nd.cloudConfig=raw;nd.settings.cloudConfig=raw;nd.resetEpoch=epoch;nd.branchEpoch={};
+  nd.outlets.forEach(function(o){
+   var b=nd.outletData[o.id];b.products=[];b.sales=[];b.stocklog=[];b.settlements=[];b.promos=[];b.savedOrders=[];b.customCategories=[];b.tables=[];b.expenses=[];b.kitchenOrders=[];b.categoryKitchen={};b.settings.cloudConfig=raw;b.settings.customRoles=[];b.draft={cart:[],promo:null,outlet:o.id};
+   nd.branchEpoch[o.id]=epoch;
+  });
+  db=nd;cart=[];applied=null;outlet=nd.outlets[0].id;activateOutletData(outlet);lastSale=null;
+  put(CFG_KEY,raw);put(SETUP_KEY,'1');
+  if(typeof window.wsSyncReset==='function')window.wsSyncReset();
+  window.__wsForceMgmt=true;
+  save();closeModal();user=null;
+  document.getElementById('login').classList.remove('hidden');
+  try{pickRole('Admin')}catch(e){}
+  toast('Seluruh data direset. Buat akun Admin baru.');
+  showSetup();
+ }
+
+ /* ===== 4. Layar buat Admin pertama (setelah reset, tidak ada akun sama sekali) ===== */
+ function showSetup(){
+  var old=document.getElementById('wsSetup');
+  if(db.accounts.length>0){if(old)old.remove();return}
+  if(old)return;
+  var pending=ls(SETUP_KEY)==='1',o=document.createElement('div');
+  o.id='wsSetup';o.style.cssText='position:fixed;inset:0;z-index:2147483000;background:rgba(60,0,8,.92);display:flex;align-items:center;justify-content:center;padding:20px';
+  o.innerHTML=pending?
+   '<div style="background:#fff7ee;color:#3a0007;border-radius:18px;padding:24px;max-width:380px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.5)"><h2 style="margin:0 0 6px">Buat Admin Utama</h2><p style="margin:0 0 14px;opacity:.8">Data sudah kosong. Buat akun Admin pertama untuk mulai.</p><label style="display:block;margin-bottom:10px">Nama Admin<input id="wsSetupName" maxlength="60" style="width:100%;padding:12px;border-radius:10px;border:1px solid #d9b8a0;margin-top:4px"></label><label style="display:block;margin-bottom:14px">PIN (4–8 angka)<input id="wsSetupPin" type="password" inputmode="numeric" maxlength="8" style="width:100%;padding:12px;border-radius:10px;border:1px solid #d9b8a0;margin-top:4px"></label><button id="wsSetupGo" style="width:100%;padding:14px;border:0;border-radius:12px;background:#8a0010;color:#fff;font-weight:800;font-size:16px">Buat Admin</button><p id="wsSetupErr" style="color:#b00020;margin:10px 0 0;min-height:18px"></p></div>':
+   '<div style="background:#fff7ee;color:#3a0007;border-radius:18px;padding:24px;max-width:380px;width:100%;text-align:center"><h2 style="margin:0 0 8px">Data Telah Direset</h2><p>Perangkat ini menunggu Admin menyiapkan akun. Hubungi Admin, lalu buka ulang aplikasi.</p></div>';
+  document.body.appendChild(o);
+  var go=document.getElementById('wsSetupGo');
+  if(go)go.onclick=function(){
+   var name=(document.getElementById('wsSetupName').value||'').trim(),pin=document.getElementById('wsSetupPin').value||'',err=document.getElementById('wsSetupErr');
+   if(!name){err.textContent='Isi nama Admin.';return}
+   if(!/^\d{4,8}$/.test(pin)){err.textContent='PIN harus 4–8 angka.';return}
+   db.accounts.push({id:uid('a'),name:name,role:'Admin',pin:pin,active:true,outletIds:db.outlets.map(function(x){return x.id}),allOutlets:true,permissions:[]});
+   del(SETUP_KEY);window.__wsForceMgmt=true;save();o.remove();
+   try{pickRole('Admin')}catch(e){}
+   toast('Admin dibuat. Silakan masuk.');
+  };
+ }
+ setTimeout(showSetup,400);
+
+ /* ===== 5. Daftar perangkat Cloud (Pengaturan > Sinkron Cloud) ===== */
+ var devId=(function(){var v=ls('ws_device_id');if(!v){v='D'+Math.random().toString(36).slice(2,8).toUpperCase();put('ws_device_id',v)}return v})();
+ function devName(){return ls('ws_device_name')||('Perangkat '+devId.slice(1,5))}
+ function isNative(){try{var c=window.Capacitor;return !!(c&&(typeof c.isNativePlatform==='function'?c.isNativePlatform():(c.getPlatform&&c.getPlatform()!=='web')))}catch(e){return false}}
+ function blocked(){return ls(BLOCK_KEY)==='1'}
+ var devs=[],devUnsub=null,ownUnsub=null,lastDb=null,tickN=0;
+ function devCol(){return cloudDb.collection('devices')}
+ function outletName(){try{var o=db.outlets.find(function(x){return x.id===outlet});return o?o.name:''}catch(e){return ''}}
+ async function beat(first){
+  if(!cloudOn||!cloudDb||!navigator.onLine||blocked())return;
+  var ref=devCol().doc(devId),info={id:devId,name:devName(),platform:isNative()?'Aplikasi Android':'Browser',role:user?(user.role||''):'',userName:user?(user.name||''):'',outletName:user?outletName():'',lastSeen:Date.now()};
+  if(first){var s=await ref.get();var d=s.exists?(s.data()||{}):null;if(!d||d.deleted){info.revoked=false;info.deleted=false;info.createdAt=Date.now()}}
+  await ref.set(info,{merge:true});
+ }
+ function lockOut(msg){
+  put(BLOCK_KEY,'1');
+  try{(cloudUnsub||[]).forEach(function(fn){try{fn()}catch(e){}})}catch(e){}
+  cloudUnsub=[];cloudOn=false;
+  var st=document.getElementById('cloudStatus');if(st)st.textContent='Diputuskan oleh Admin';
+  toast(msg);
+ }
+ function watchOwn(){
+  if(ownUnsub){try{ownUnsub()}catch(e){}ownUnsub=null}
+  ownUnsub=devCol().doc(devId).onSnapshot(function(s){
+   if(!s.exists)return;var d=s.data()||{};
+   if(d.deleted){try{devCol().doc(devId).delete()}catch(e){}lockOut('Perangkat ini dihapus oleh Admin. Cloud diputuskan.')}
+   else if(d.revoked){if(!blocked())lockOut('Perangkat ini diputuskan oleh Admin.')}
+   else if(blocked()){del(BLOCK_KEY);toast('Admin mengizinkan perangkat ini kembali.');if(window.wsAutoConnect)window.wsAutoConnect()}
+  },function(){});
+ }
+ function watchDevs(){
+  if(devUnsub||!cloudDb)return;
+  devUnsub=devCol().onSnapshot(function(snap){devs=snap.docs.map(function(d){return d.data()}).filter(function(d){return !d.deleted});paint()},function(){});
+ }
+ function ago(ms){var m=Math.floor(ms/60000);return m<1?'baru saja':(m<60?m+' menit lalu':Math.floor(m/60)+' jam lalu')}
+ function paint(){
+  var host=document.getElementById('wsDevices');if(!host)return;
+  if(!cloudOn&&!blocked()){host.innerHTML='<h4 style="margin:0 0 6px">Perangkat Tersambung</h4><p class="muted">Belum terhubung ke Cloud. Daftar perangkat muncul setelah Cloud tersambung.</p>';return}
+  var now=Date.now(),list=devs.slice().sort(function(a,b){return (b.lastSeen||0)-(a.lastSeen||0)});
+  var online=list.filter(function(d){return !d.revoked&&now-(d.lastSeen||0)<120000});
+  var rows=list.map(function(d){
+   var self=d.id===devId,on=!d.revoked&&now-(d.lastSeen||0)<120000;
+   var st=d.revoked?'<span style="color:#b00020">Diputuskan</span>':(on?'<span style="color:#1f7a45">Online</span>':'<span class="muted">Offline • '+ago(now-(d.lastSeen||0))+'</span>');
+   var acts=self?'<small class="muted">Perangkat ini</small>':((d.revoked?'<button type="button" onclick="wsDevRevoke(\''+esc(d.id)+'\',false)">Izinkan</button>':'<button type="button" onclick="wsDevRevoke(\''+esc(d.id)+'\',true)">Putuskan</button>')+'<button type="button" class="danger" onclick="wsDevDelete(\''+esc(d.id)+'\')">Hapus</button>');
+   return '<tr><td><b>'+esc(d.name||d.id)+'</b>'+(self?' (ini)':'')+'<br><small class="muted">'+esc(d.platform||'')+'</small></td><td>'+esc(d.role||'-')+(d.userName?'<br><small>'+esc(d.userName)+'</small>':'')+'</td><td>'+esc(d.outletName||'-')+'</td><td>'+st+'</td><td>'+acts+'</td></tr>';
+  }).join('');
+  host.innerHTML='<h4 style="margin:0 0 6px">Perangkat Tersambung</h4><p style="margin:0 0 8px"><b>'+int(online.length)+'</b> perangkat online • '+int(list.length)+' terdaftar</p><div class="tablewrap"><table><tr><th>Perangkat</th><th>Role / Akun</th><th>Outlet</th><th>Status</th><th>Aksi</th></tr>'+(rows||'<tr><td colspan="5" class="muted">Belum ada perangkat terdaftar.</td></tr>')+'</table></div>';
+ }
+ window.wsDevRevoke=function(id,on){
+  if(!admin()||!cloudDb)return;
+  devCol().doc(id).set({revoked:!!on},{merge:true}).then(function(){toast(on?'Perangkat diputuskan.':'Perangkat diizinkan kembali.')}).catch(function(e){toast('Gagal: '+e.message)});
+ };
+ window.wsDevDelete=function(id){
+  if(!admin()||!cloudDb)return;
+  ask('Hapus perangkat ini dari daftar? Perangkat tersebut akan diputuskan dari Cloud sampai disambungkan ulang.',function(){
+   devCol().doc(id).set({revoked:true,deleted:true,deletedAt:Date.now()},{merge:true}).then(function(){toast('Perangkat dihapus.');closeModal()}).catch(function(e){toast('Gagal: '+e.message)});
+  });
+ };
+ var _rs=renderSettings;
+ renderSettings=function(){
+  _rs.apply(this,arguments);
+  try{
+   var ta=document.getElementById('sCloudConfig'),card=ta&&ta.closest('.card');
+   if(card&&admin()&&!document.getElementById('wsDevices'))card.insertAdjacentHTML('beforeend','<div id="wsDevices" style="margin-top:16px;padding-top:12px;border-top:1px solid rgba(127,127,127,.25)"></div>');
+   if(ta&&!ta.value)ta.value=cfgRaw();
+   if(cloudOn)watchDevs();paint();
+  }catch(e){}
+ };
+ setInterval(function(){
+  tickN++;
+  if(cloudDb!==lastDb){lastDb=cloudDb;if(devUnsub){try{devUnsub()}catch(e){}devUnsub=null}if(ownUnsub){try{ownUnsub()}catch(e){}ownUnsub=null}}
+  if(cloudDb&&cloudOn&&!ownUnsub){beat(true).then(function(){if(cloudDb&&!ownUnsub)watchOwn()}).catch(function(){})}
+  else if(cloudOn&&tickN%8===0)beat(false).catch(function(){});
+  if(cloudOn&&user&&user.role==='Admin')watchDevs();
+  paint();
+ },5000);
+})();
+</script>
+<!-- WARTEG STORY PATCH 1.0.15 END -->
 
 </body></html>
