@@ -2549,4 +2549,31 @@ function wsUsed(pid){return cart.reduce(function(a,c){return a+((c.pid||c.id)===
  });
 })();
 </script>
+<script>
+/* Keranjang tidak diganti sinkron cloud + pembayaran non-tunai sekali tekan */
+(function(){
+ var _a=activateOutletData;
+ activateOutletData=function(id){
+  var same=id===outlet,c=cart,a=applied;
+  _a.apply(this,arguments);
+  if(same){cart=c;applied=a;db.draft={cart:cloneData(c),promo:cloneData(a),outlet:outlet}}
+  if(user)renderCart();
+ };
+ var _r=renderPayment;
+ renderPayment=function(){
+  _r.apply(this,arguments);
+  if(payMethod==='Tunai')return;
+  var list=payMethod==='Ewallet'?wallets:['Transfer','EDC'].indexOf(payMethod)>=0?banks:[];
+  if(list.length&&!provider){provider=list[0][0];_r.apply(this,arguments)}
+  var v=$('payVerified');
+  if(v){v.checked=true;v.closest('label').style.display='none'}
+ };
+ var _o=openPayment;
+ openPayment=function(){
+  var r=_o.apply(this,arguments),n=document.querySelector('#modalHost .notice');
+  if(n&&/non-tunai/i.test(n.textContent))n.textContent='Untuk non-tunai, tekan Bayar hanya setelah dana diterima.';
+  return r;
+ };
+})();
+</script>
 </body></html>
