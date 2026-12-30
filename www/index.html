@@ -1318,7 +1318,7 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 
  editProduct=function(id){
   if(!admin())return;
-  var p=db.products.find(function(x){return x.id===id})||{name:'',category:'Makanan',price:0,cost:0,stock:0,image:PH,active:true};
+  var p=db.products.find(function(x){return x.id===id})||{name:'',category:'Makanan',price:0,cost:0,stock:100,image:PH,active:true};
   var had=hasPhoto(p.image);
   formDialog(id?'Edit Menu':'Tambah Menu',[
    {key:'name',label:'Nama Menu',value:p.name},
@@ -2573,6 +2573,49 @@ function wsUsed(pid){return cart.reduce(function(a,c){return a+((c.pid||c.id)===
   var r=_o.apply(this,arguments),n=document.querySelector('#modalHost .notice');
   if(n&&/non-tunai/i.test(n.textContent))n.textContent='Untuk non-tunai, tekan Bayar hanya setelah dana diterima.';
   return r;
+ };
+})();
+</script>
+<script>
+/* Menu stok habis tetap bisa ditekan dan memberi penjelasan */
+(function(){
+ function habis(p){return p&&db.settings.stockOn&&!db.settings.allowNegative&&p.stock<=0}
+ var _r=renderProducts;
+ renderProducts=function(){
+  _r.apply(this,arguments);
+  [].forEach.call(document.querySelectorAll('#products button.product[disabled]'),function(b){
+   b.disabled=false;b.style.opacity='.6';
+   var i=b.querySelector('.info');if(i)i.insertAdjacentHTML('beforeend','<small>Stok habis</small>');
+  });
+ };
+ var _a=addItem;
+ addItem=function(id){
+  var p=db.products.find(function(x){return x.id===id});
+  if(habis(p)){toast('Stok '+p.name+' habis. Isi stok di Kelola Menu (Edit) atau halaman Stok.');return}
+  return _a.apply(this,arguments);
+ };
+})();
+</script>
+<script>
+/* Laporan Harian & Laporan Periode per outlet. Gabungan semua outlet tetap di Rekap Pembukuan */
+(function(){
+ var terakhir=null;
+ function sup(){return user&&user.role==='Supervisor'}
+ var _g=go;
+ go=function(p){if(p!==page)terakhir=null;return _g.apply(this,arguments)};
+ var _r=renderReportPage;
+ renderReportPage=function(daily){
+  if(!sup()&&(terakhir!==outlet||rep.outlet==='all'||!db.outlets.some(function(o){return o.id===rep.outlet}))){rep.outlet=outlet;rep.cashier='all';terakhir=outlet}
+  _r.apply(this,arguments);
+  var sel=$('repOutlet');
+  if(sel){var a=sel.querySelector('option[value="all"]');if(a)a.remove();sel.value=rep.outlet}
+ };
+ var _s=reportSelection;
+ reportSelection=function(){
+  if(sup())return _s.apply(this,arguments);
+  var daily=page==='Laporan Harian',a=daily?rep.date:rep.from,z=daily?rep.date:rep.to;
+  var src=rep.outlet===outlet?db.sales:((db.outletData[rep.outlet]||{}).sales||[]);
+  return src.filter(function(x){return x.day>=a&&x.day<=z&&(!x.outletId||x.outletId===rep.outlet)&&(rep.cashier==='all'||(x.userId||x.user)===rep.cashier)});
  };
 })();
 </script>
