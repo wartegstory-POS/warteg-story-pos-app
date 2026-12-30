@@ -1318,11 +1318,11 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 
  editProduct=function(id){
   if(!admin())return;
-  var p=db.products.find(function(x){return x.id===id})||{name:'',category:'Makanan',price:0,cost:0,stock:100,image:PH,active:true};
+  var p=db.products.find(function(x){return x.id===id})||{name:'',category:wsBawaan().concat(db.customCategories||[])[0]||'',price:0,cost:0,stock:100,image:PH,active:true};
   var had=hasPhoto(p.image);
   formDialog(id?'Edit Menu':'Tambah Menu',[
    {key:'name',label:'Nama Menu',value:p.name},
-   {key:'category',label:'Kategori',type:'select',value:p.category,options:Array.from(new Set(['Makanan','Minuman','Snack','Paket Hemat'].concat(db.customCategories||[],p.category?[p.category]:[]).map(function(x){return String(x||'').trim()}).filter(Boolean)))},
+   {key:'category',label:'Kategori',type:'select',value:p.category,options:Array.from(new Set(wsBawaan().concat(db.customCategories||[],p.category?[p.category]:[]).map(function(x){return String(x||'').trim()}).filter(Boolean)))},
    {key:'price',label:'Harga Jual (Rp)',type:'money',value:p.price},
    {key:'cost',label:'HPP / Porsi (Rp)',type:'money',value:p.cost},
    {key:'stock',label:'Stok Terkini',type:'number',min:0,max:1000000,value:Math.max(0,p.stock)},
@@ -2321,7 +2321,7 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
  function doReset(){
   var raw=cfgRaw(),epoch=Date.now();
   var base=initial();
-  base.products=[];base.promos=[];base.accounts=[];base.expenses=[];base.sales=[];base.stocklog=[];base.settlements=[];base.savedOrders=[];base.customCategories=[];base.audit=[];
+  base.products=[];base.promos=[];base.accounts=[{id:'a1',name:'Admin Pusat',role:'Admin',pin:'8888',active:true,outletIds:['o1'],allOutlets:true,permissions:[]}];base.expenses=[];base.sales=[];base.stocklog=[];base.settlements=[];base.savedOrders=[];base.customCategories=[];base.audit=[];
   var nd=normalizeMultiOutlet(base);
   nd.roleDefs=[{id:'role_admin',name:'Admin',base:'Admin',permissions:PERMS_ALL.slice()}];nd.deletedRoles=[];
   nd.cloudConfig=raw;nd.settings.cloudConfig=raw;nd.resetEpoch=epoch;nd.branchEpoch={};
@@ -2336,7 +2336,7 @@ img[src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
   save();closeModal();user=null;
   document.getElementById('login').classList.remove('hidden');
   try{pickRole('Admin')}catch(e){}
-  toast('Seluruh data direset. Buat akun Admin baru.');
+  del(SETUP_KEY);toast('Seluruh data direset. Masuk sebagai Admin, PIN 8888.');
   showSetup();
  }
 
@@ -2616,6 +2616,40 @@ function wsUsed(pid){return cart.reduce(function(a,c){return a+((c.pid||c.id)===
   var daily=page==='Laporan Harian',a=daily?rep.date:rep.from,z=daily?rep.date:rep.to;
   var src=rep.outlet===outlet?db.sales:((db.outletData[rep.outlet]||{}).sales||[]);
   return src.filter(function(x){return x.day>=a&&x.day<=z&&(!x.outletId||x.outletId===rep.outlet)&&(rep.cashier==='all'||(x.userId||x.user)===rep.cashier)});
+ };
+})();
+</script>
+<script>
+/* Hapus kategori berlaku juga untuk kategori bawaan */
+function wsBawaan(){var x=db.settings.katHapus||[];return ['Makanan','Minuman','Snack','Paket Hemat'].filter(function(n){return x.indexOf(n)<0})}
+function wsKategori(){return Array.from(new Set(wsBawaan().concat(db.customCategories||[],db.products.map(function(p){return p.category})).map(function(n){return String(n||'').trim()}).filter(Boolean)))}
+(function(){
+ var daftar=[];
+ manageCategories=function(){
+  if(!admin())return;
+  daftar=wsKategori();
+  modal('Hapus Kategori',(daftar.length?'<div class="grid2">'+daftar.map(function(n,i){
+   var used=db.products.filter(function(p){return p.category===n}).length;
+   return '<div class="card"><b>'+esc(n)+'</b><p class="muted">'+used+' menu</p><button class="danger full" onclick="wsHapusKat('+i+')">Hapus Kategori</button></div>';
+  }).join('')+'</div>':'<p class="muted">Tidak ada kategori.</p>')+'<div class="actions"><button onclick="closeModal()">Tutup</button></div>',true);
+ };
+ window.wsHapusKat=function(i){
+  if(!admin())return;
+  var n=daftar[i],used=db.products.filter(function(p){return p.category===n});
+  ask(used.length?'Hapus kategori "'+n+'" BESERTA '+used.length+' menu di dalamnya? Riwayat penjualan tetap ada.':'Hapus kategori "'+n+'"?',function(){
+   var ids=used.map(function(p){return p.id});
+   db.products=db.products.filter(function(p){return p.category!==n});
+   cart=cart.filter(function(c){return ids.indexOf(c.pid||c.id)<0});
+   db.customCategories=(db.customCategories||[]).filter(function(x){return x!==n});
+   db.settings.katHapus=Array.from(new Set((db.settings.katHapus||[]).concat(n)));
+   if(category===n)category='Semua';
+   commit('Hapus Kategori '+n);
+  });
+ };
+ var _e=editProduct;
+ editProduct=function(id){
+  if(!id&&!wsBawaan().concat(db.customCategories||[]).length){toast('Buat kategori dulu lewat Tambah Kategori.');return}
+  return _e.apply(this,arguments);
  };
 })();
 </script>
